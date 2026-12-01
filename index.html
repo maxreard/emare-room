@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Private page</title>
+<style>
+html,body{height:100%;margin:0;background:#0B0B0B;color:#E1DEDD;font:15px/1.5 Avenir,"Avenir Next",Montserrat,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+main{min-height:100%;display:grid;place-items:center;padding:24px;box-sizing:border-box}
+section{max-width:28em;border:1px solid rgba(255,255,255,.17);padding:26px 28px}
+b{display:block;font-weight:400;letter-spacing:.16em;text-transform:uppercase;font-size:11px;color:#FD0302;margin-bottom:10px}
+p{margin:0}
+</style>
+</head>
+<body>
+<main><section><b id="s">Opening</b><p id="m">One moment.</p></section></main>
+<script>
+/* This page holds nothing readable. It fetches two sealed files and opens them with the key that
+   travels in the link after the # sign. That part of a link is never sent to any server. */
+(async function () {
+  var S = document.getElementById('s'), M = document.getElementById('m');
+  function say(t, m) { S.textContent = t; M.textContent = m; }
+  function bytes(b) { b = b.replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; var r = atob(b), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+  function cat(a, b) { var o = new Uint8Array(a.length + b.length); o.set(a, 0); o.set(b, a.length); return o; }
+  var h = (location.hash || '').replace(/^#/, ''), m = /(?:^|&)k=([A-Za-z0-9_-]{43})(?:&|$)/.exec(h), k = m && m[1];
+  try { if (k) localStorage.setItem('room-key', k); else k = localStorage.getItem('room-key'); } catch (e) { }
+  if (!k) return say('Locked', 'Open this page with the full link you were sent.');
+  if (!m) { try { history.replaceState(null, '', location.pathname + '#k=' + k + (/^[a-z]+$/.test(h) && h !== 'overview' ? '&v=' + h : '')); } catch (e) { } }
+  if (!window.crypto || !crypto.subtle) return say('Can\'t open here', 'This browser is too old for this page. Try Safari or Chrome.');
+  try {
+    var K = bytes(k), te = new TextEncoder();
+    var ek = await crypto.subtle.digest('SHA-256', cat(K, te.encode('enc')));
+    var mk = await crypto.subtle.digest('SHA-256', cat(K, te.encode('mac')));
+    var encKey = await crypto.subtle.importKey('raw', ek, { name: 'AES-CBC' }, false, ['decrypt']);
+    var macKey = await crypto.subtle.importKey('raw', mk, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+    var open = async function (name) {
+      var r = await fetch(name + '?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) throw new Error('fetch');
+      var e = await r.json(), iv = bytes(e.iv), ct = bytes(e.ct);
+      if (!(await crypto.subtle.verify('HMAC', macKey, bytes(e.mac), cat(iv, ct)))) throw new Error('key');
+      return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-CBC', iv: iv }, encKey, ct));
+    };
+    var parts = await Promise.all([open('a.json'), open('d.json')]);
+    var data = parts[1].replace(/</g, '\\u003c');
+    var html = parts[0].replace('__EMARE_DATA__', function () { return data; });
+    document.open(); document.write(html); document.close();
+  } catch (e) {
+    if (e && e.message === 'key') { try { localStorage.removeItem('room-key'); } catch (x) { } say('Wrong link', 'This link is out of date. Ask Max for the new one.'); }
+    else say('Could not open', 'Check your connection and reload the page.');
+  }
+})();
+</script>
+</body>
+</html>
